@@ -471,6 +471,24 @@ if raw_input_text.strip():
         )
         chosen_hosted_banner = HOSTED_BANNER_OPTIONS[chosen_label]
 
+    # --- EXCLUDE ANNOUNCER / RACE CONTROL ---
+    exclude_options = [f"#{d['car_num']} {d['name']}" for d in drivers]
+    excluded_drivers = st.multiselect(
+        "🎙️ Announcer / Race Control (Exclude from Results & Points):",
+        options=exclude_options,
+        default=[],
+        help="Select any driver number(s) acting as announcer or race control for this race. Their row, points, start, and awards eligibility will be removed.",
+    )
+    if excluded_drivers:
+        excluded_set = set(excluded_drivers)
+        drivers = [d for d in drivers if f"#{d['car_num']} {d['name']}" not in excluded_set]
+        for idx, d in enumerate(drivers, start=1):
+            d["pos"] = idx
+        st.info(f"Excluded from results & points: {', '.join(excluded_drivers)}")
+        if not drivers:
+            st.warning("All drivers were excluded. Deselect at least one driver to generate results.")
+            st.stop()
+
     # --- STAGE RACING CONFIGURATION ---
     st.divider()
     st.subheader("🏁 Stage Racing Options")
