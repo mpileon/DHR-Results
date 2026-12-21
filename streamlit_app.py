@@ -279,6 +279,21 @@ def parse_lapchart_payload(raw_text: str) -> dict:
 
         if text.startswith("{") or text.startswith("["):
             data = json.loads(text)
+            if isinstance(data, dict) and isinstance(data.get("lapData"), list):
+                for pos_idx, row_dict in enumerate(data["lapData"], start=1):
+                    if isinstance(row_dict, dict):
+                        for k, entry in row_dict.items():
+                            if k.startswith("lap_") and isinstance(entry, dict):
+                                lap_val = entry.get("lap_number")
+                                if lap_val is None:
+                                    lap_val = k[4:]
+                                pos_val = entry.get("lap_position", pos_idx)
+                                car_val = entry.get("car_number", "")
+                                name_val = entry.get("display_name") or entry.get("name") or ""
+                                add_entry(lap_val, pos_val, car_val, name_val)
+                for lap_num in lap_map:
+                    lap_map[lap_num].sort(key=lambda x: x[0])
+                return lap_map
             rows = []
             if isinstance(data, list):
                 rows = data
