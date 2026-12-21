@@ -376,6 +376,21 @@ def fetch_discord_standings_message(webhook_url: str, message_id: str):
     return None
 
 
+def _extract_car_from_tag(tag_raw: str) -> str:
+    tag_clean = (tag_raw or "").strip()
+    emoji_match = re.search(r"<:([a-zA-Z0-9_~]+):\d+>", tag_clean) or re.search(r":([a-zA-Z0-9_~]+):", tag_clean)
+    if emoji_match:
+        raw_name = emoji_match.group(1)
+        digit_match = re.search(r"(\d+)", raw_name)
+        if digit_match:
+            return digit_match.group(1)
+        for k, v in CAR_EMOJIS.items():
+            if f":{raw_name}:" in str(v):
+                return k
+        return "??"
+    return tag_clean.replace("#", "").strip() or "??"
+
+
 def parse_existing_standings_text(desc_text: str):
     """Parses ALL prior drivers (so non-starters never drop off) and race winners."""
     drivers_state = {}
@@ -398,11 +413,7 @@ def parse_existing_standings_text(desc_text: str):
         )
         if m:
             tag_raw, name, wins, starts, pts = m.groups()
-            emoji_match = re.search(r"<:([a-zA-Z0-9_~]+):\d+>", tag_raw)
-            if emoji_match:
-                resolved_car = emoji_match.group(1).split("_")[0]
-            else:
-                resolved_car = tag_raw.replace("#", "").strip() or "??"
+            resolved_car = _extract_car_from_tag(tag_raw)
 
             drivers_state[name.strip()] = {
                 "car_num": resolved_car,
@@ -414,7 +425,11 @@ def parse_existing_standings_text(desc_text: str):
     if winners_part:
         cleaned_winners = winners_part.strip().replace(" 🏆", "\n\n🏆")
         blocks = [b.strip() for b in cleaned_winners.split("\n\n") if b.strip() and "Pending" not in b]
-        winners_blocks.extend(blocks)
+        for b in blocks:
+            def _replace_winner_shortcode(m_w):
+                car = _extract_car_from_tag(m_w.group(0))
+                return format_car_tag(car) if car != "??" else m_w.group(0)
+            winners_blocks.append(re.sub(r"(?m)^:([a-zA-Z0-9_~]+):(?=\s)", _replace_winner_shortcode, b))
 
     return drivers_state, winners_blocks
 
