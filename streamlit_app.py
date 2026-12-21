@@ -381,12 +381,12 @@ def _extract_car_from_tag(tag_raw: str) -> str:
     emoji_match = re.search(r"<:([a-zA-Z0-9_~]+):\d+>", tag_clean) or re.search(r":([a-zA-Z0-9_~]+):", tag_clean)
     if emoji_match:
         raw_name = emoji_match.group(1)
-        digit_match = re.search(r"(\d+)", raw_name)
-        if digit_match:
-            return digit_match.group(1)
         for k, v in CAR_EMOJIS.items():
             if f":{raw_name}:" in str(v):
                 return k
+        digit_match = re.search(r"(\d+)", raw_name)
+        if digit_match:
+            return digit_match.group(1)
         return "??"
     return tag_clean.replace("#", "").strip() or "??"
 
