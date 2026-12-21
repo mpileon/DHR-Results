@@ -254,6 +254,102 @@ def parse_any_payload(raw_text: str):
     return parse_csv_text(raw_text)
 
 
+def parse_lapchart_payload(raw_text: str) -> dict:
+    """Returns {lap_num_int: [(pos_int, car_num_str, name_str), ...]} sorted by pos_int ascending."""
+    try:
+        text = (raw_text or "").lstrip(chr(0xFEFF)).strip()
+        if not text:
+            return {}
+
+        lap_map = {}
+
+        def add_entry(lap_val, pos_val, car_val, name_val):
+            try:
+                lap_num = int(str(lap_val).strip())
+                pos_num = int(str(pos_val).strip())
+            except (TypeError, ValueError):
+                return
+            if lap_num < 0 or pos_num <= 0:
+                return
+            car_clean = str(car_val or "").replace("#", "").strip()
+            name_clean = str(name_val or "").strip()
+            if not name_clean and not car_clean:
+                return
+            lap_map.setdefault(lap_num, []).append((pos_num, car_clean, name_clean))
+
+        if text.startswith("{") or text.startswith("["):
+            data = json.loads(text)
+            rows = []
+            if isinstance(data, list):
+                rows = data
+            elif isinstance(data, dict):
+                for key in ("lap_chart", "laps", "data", "results", "chunk_info"):
+                    candidate = data.get(key)
+                    if isinstance(candidate, list):
+                        rows = candidate
+                        break
+                    if isinstance(candidate, dict):
+                        nested = None
+                        for subkey in ("lap_chart", "laps", "data", "results", "rows"):
+                            if isinstance(candidate.get(subkey), list):
+                                nested = candidate[subkey]
+                                break
+                        if nested is not None:
+                            rows = nested
+                            break
+                        for k_lap, v_list in candidate.items():
+                            if isinstance(v_list, list):
+                                for entry in v_list:
+                                    if isinstance(entry, dict):
+                                        entry_copy = dict(entry)
+                                        if "lap" not in entry_copy and "lap_number" not in entry_copy:
+                                            entry_copy["lap"] = k_lap
+                                        rows.append(entry_copy)
+                        if rows:
+                            break
+
+            def first_present(d, keys):
+                for k in keys:
+                    if k in d and d[k] is not None and str(d[k]).strip() != "":
+                        return d[k]
+                return None
+
+            for item in rows:
+                if not isinstance(item, dict):
+                    continue
+                lap_v = first_present(item, ("lap", "lap_number", "lap_num"))
+                pos_v = first_present(item, ("pos", "position", "running_pos", "lap_position", "rank"))
+                car_v = first_present(item, ("car_num", "car_number", "number"))
+                if car_v is None and isinstance(item.get("livery"), dict):
+                    car_v = item["livery"].get("car_number")
+                name_v = first_present(item, ("name", "display_name", "driver", "cust_name"))
+                add_entry(lap_v, pos_v, car_v, name_v)
+        else:
+            raw_lines = [line.strip() for line in text.splitlines() if line.strip()]
+            if not raw_lines:
+                return {}
+            header_idx = 0
+            for idx, line in enumerate(raw_lines):
+                lower = line.lower()
+                if "lap" in lower and ("pos" in lower or "rank" in lower or "driver" in lower or "name" in lower or "cust" in lower):
+                    header_idx = idx
+                    break
+            reader = csv.DictReader(raw_lines[header_idx:])
+            for r in reader:
+                norm = {k.strip().lower(): v.strip() for k, v in r.items() if k and v is not None}
+                lap_v = norm.get("lap") or norm.get("lap #") or norm.get("lap_num") or norm.get("lap number") or ""
+                pos_v = norm.get("pos") or norm.get("position") or norm.get("running pos") or norm.get("rank") or ""
+                name_v = norm.get("name") or norm.get("driver") or norm.get("display_name") or norm.get("display name") or ""
+                car_v = norm.get("car #") or norm.get("car_num") or norm.get("car number") or norm.get("number") or norm.get("#") or ""
+                add_entry(lap_v, pos_v, car_v, name_v)
+
+        for lap_num in lap_map:
+            lap_map[lap_num].sort(key=lambda x: x[0])
+        return lap_map
+    except Exception:
+        return {}
+
+
 def detect_hosted_banner(meta_blob: str) -> str:
     if "truck" in meta_blob or "motive" in meta_blob:
         return "Motive Truck Series (Motive_TruckSeries_Logo.png)"
@@ -499,6 +595,7 @@ if raw_input_text.strip():
         value=False
     )
 
+    is_superspeedway = False
     stage_bonus_by_driver = {}
     stage_summary_lines = []
     stage_validation_errors = []
@@ -511,6 +608,21 @@ if raw_input_text.strip():
         )
         active_stage_map = SUPERSPEEDWAY_STAGE_POINTS_MAP if is_superspeedway else STAGE_POINTS_MAP
 
+        lapchart_file = st.file_uploader(
+            "Optional: Upload iRacing Lap Chart (CSV/JSON) to auto-fill stage finishers",
+            type=["csv", "json"],
+            key="lapchart_uploader_input",
+            help="Enter each Stage Lap # below and positions 1st–3rd (or 1st–5th on Superspeedways) will auto-select from that lap."
+        )
+        lapchart_by_lap = {}
+        if lapchart_file is not None:
+            lapchart_text = lapchart_file.getvalue().decode("utf-8-sig", errors="ignore")
+            lapchart_by_lap = parse_lapchart_payload(lapchart_text)
+            if lapchart_by_lap:
+                st.caption(f"📄 Loaded lap chart with {len(lapchart_by_lap)} lap(s) for stage auto-fill.")
+            else:
+                st.warning("⚠️ Could not parse any lap chart rows from that file. Select stage finishers manually below.")
+
         num_stages = st.number_input(
             "How many Stages did this race have?",
             min_value=1,
@@ -522,12 +634,42 @@ if raw_input_text.strip():
         driver_choices = ["-- Select Driver --"] + [f"#{d['car_num']} {d['name']}" for d in drivers]
         choice_to_name = {f"#{d['car_num']} {d['name']}": d["name"] for d in drivers}
         choice_to_car = {f"#{d['car_num']} {d['name']}": d["car_num"] for d in drivers}
+        driver_by_norm_name = {d["name"].rstrip("0123456789").strip().lower(): f"#{d['car_num']} {d['name']}" for d in drivers if d.get("name")}
+        driver_by_car_num = {str(d["car_num"]).replace("#", "").strip(): f"#{d['car_num']} {d['name']}" for d in drivers if d.get("car_num")}
 
         ordinal_map = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 5: "5th"}
 
         for s_idx in range(1, int(num_stages) + 1):
             st.markdown(f"**Stage {s_idx} Details** *(Required)*")
             picks = []
+
+            def sync_stage_autofill(clean_lap_val):
+                auto_picks = []
+                if clean_lap_val.isdigit() and int(clean_lap_val) in lapchart_by_lap:
+                    seen_auto = set()
+                    for _, lc_car, lc_name in lapchart_by_lap[int(clean_lap_val)]:
+                        norm_lc_name = str(lc_name).rstrip("0123456789").strip().lower()
+                        clean_lc_car = str(lc_car).replace("#", "").strip()
+                        matched_label = driver_by_norm_name.get(norm_lc_name)
+                        if not matched_label and clean_lc_car:
+                            matched_label = driver_by_car_num.get(clean_lc_car)
+                        if matched_label and matched_label not in seen_auto:
+                            seen_auto.add(matched_label)
+                            auto_picks.append(matched_label)
+                        if len(auto_picks) >= len(active_stage_map):
+                            break
+                    sig = (clean_lap_val, lapchart_file.name if lapchart_file is not None else "", tuple(excluded_drivers), is_superspeedway)
+                    if st.session_state.get(f"_stage_autosig_{s_idx}") != sig:
+                        for pos in active_stage_map:
+                            st.session_state[f"stage_{s_idx}_p{pos}"] = auto_picks[pos - 1] if (pos - 1) < len(auto_picks) else "-- Select Driver --"
+                        st.session_state[f"_stage_autosig_{s_idx}"] = sig
+                else:
+                    st.session_state.pop(f"_stage_autosig_{s_idx}", None)
+                for pos in active_stage_map:
+                    sel_k = f"stage_{s_idx}_p{pos}"
+                    if sel_k in st.session_state and st.session_state[sel_k] not in driver_choices:
+                        st.session_state[sel_k] = "-- Select Driver --"
+
             if not is_superspeedway:
                 c_lap, c_p1, c_p2, c_p3 = st.columns([1, 1.5, 1.5, 1.5])
                 with c_lap:
@@ -536,6 +678,8 @@ if raw_input_text.strip():
                         placeholder="e.g., 40",
                         key=f"stage_lap_{s_idx}"
                     )
+                clean_lap = stage_lap.strip()
+                sync_stage_autofill(clean_lap)
                 for col, (pos, pts) in zip((c_p1, c_p2, c_p3), active_stage_map.items()):
                     with col:
                         pt_label = "pt" if pts == 1 else "pts"
@@ -551,6 +695,8 @@ if raw_input_text.strip():
                     placeholder="e.g., 40",
                     key=f"stage_lap_{s_idx}"
                 )
+                clean_lap = stage_lap.strip()
+                sync_stage_autofill(clean_lap)
                 stage_cols = st.columns(5)
                 for col, (pos, pts) in zip(stage_cols, active_stage_map.items()):
                     with col:
@@ -562,7 +708,6 @@ if raw_input_text.strip():
                         )
                         picks.append((pos, pick, pts))
 
-            clean_lap = stage_lap.strip()
             if not clean_lap or not clean_lap.isdigit() or int(clean_lap) <= 0:
                 stage_validation_errors.append(f"Stage {s_idx}: Enter a valid Stage Lap number.")
 
@@ -717,7 +862,7 @@ if raw_input_text.strip():
         ]
         if stage_summary_lines:
             fields.append({
-                "name": "🏁 Stage Results (3-2-1 Bonus Pts)",
+                "name": "🏁 Stage Results (5-4-3-2-1 Bonus Pts)" if is_superspeedway else "🏁 Stage Results (3-2-1 Bonus Pts)",
                 "value": "\n".join(stage_summary_lines)[:1024],
                 "inline": False
             })
