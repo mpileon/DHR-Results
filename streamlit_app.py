@@ -105,6 +105,7 @@ CAR_EMOJIS = {
 }
 
 STAGE_POINTS_MAP = {1: 3, 2: 2, 3: 1}
+SUPERSPEEDWAY_STAGE_POINTS_MAP = {1: 5, 2: 4, 3: 3, 4: 2, 5: 1}
 
 
 def nascar_points(pos: int) -> int:
@@ -493,13 +494,23 @@ if raw_input_text.strip():
     st.divider()
     st.subheader("🏁 Stage Racing Options")
 
-    has_stages = st.checkbox("This race had Stage(s) (Award Stage Points: 1st = 3 pts, 2nd = 2 pts, 3rd = 1 pt)", value=False)
+    has_stages = st.checkbox(
+        "This race had Stage(s) (3/2/1 pts standard; 5/4/3/2/1 pts on Superspeedways)",
+        value=False
+    )
 
     stage_bonus_by_driver = {}
     stage_summary_lines = []
     stage_validation_errors = []
 
     if has_stages:
+        default_superspeedway = any(k in track_display.lower() for k in ("daytona", "talladega", "atlanta"))
+        is_superspeedway = st.checkbox(
+            "Superspeedway Stage Points (Top 5: 5 / 4 / 3 / 2 / 1 pts)",
+            value=default_superspeedway
+        )
+        active_stage_map = SUPERSPEEDWAY_STAGE_POINTS_MAP if is_superspeedway else STAGE_POINTS_MAP
+
         num_stages = st.number_input(
             "How many Stages did this race have?",
             min_value=1,
@@ -512,33 +523,55 @@ if raw_input_text.strip():
         choice_to_name = {f"#{d['car_num']} {d['name']}": d["name"] for d in drivers}
         choice_to_car = {f"#{d['car_num']} {d['name']}": d["car_num"] for d in drivers}
 
+        ordinal_map = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 5: "5th"}
+
         for s_idx in range(1, int(num_stages) + 1):
             st.markdown(f"**Stage {s_idx} Details** *(Required)*")
-            c_lap, c_p1, c_p2, c_p3 = st.columns([1, 1.5, 1.5, 1.5])
-            with c_lap:
+            picks = []
+            if not is_superspeedway:
+                c_lap, c_p1, c_p2, c_p3 = st.columns([1, 1.5, 1.5, 1.5])
+                with c_lap:
+                    stage_lap = st.text_input(
+                        f"Stage {s_idx} Lap # *",
+                        placeholder="e.g., 40",
+                        key=f"stage_lap_{s_idx}"
+                    )
+                for col, (pos, pts) in zip((c_p1, c_p2, c_p3), active_stage_map.items()):
+                    with col:
+                        pt_label = "pt" if pts == 1 else "pts"
+                        pick = st.selectbox(
+                            f"{ordinal_map[pos]} (+{pts} {pt_label})",
+                            options=driver_choices,
+                            key=f"stage_{s_idx}_p{pos}"
+                        )
+                        picks.append((pos, pick, pts))
+            else:
                 stage_lap = st.text_input(
                     f"Stage {s_idx} Lap # *",
                     placeholder="e.g., 40",
                     key=f"stage_lap_{s_idx}"
                 )
-            with c_p1:
-                p1_pick = st.selectbox(f"1st (+3 pts)", options=driver_choices, key=f"stage_{s_idx}_p1")
-            with c_p2:
-                p2_pick = st.selectbox(f"2nd (+2 pts)", options=driver_choices, key=f"stage_{s_idx}_p2")
-            with c_p3:
-                p3_pick = st.selectbox(f"3rd (+1 pt)", options=driver_choices, key=f"stage_{s_idx}_p3")
+                stage_cols = st.columns(5)
+                for col, (pos, pts) in zip(stage_cols, active_stage_map.items()):
+                    with col:
+                        pt_label = "pt" if pts == 1 else "pts"
+                        pick = st.selectbox(
+                            f"{ordinal_map[pos]} (+{pts} {pt_label})",
+                            options=driver_choices,
+                            key=f"stage_{s_idx}_p{pos}"
+                        )
+                        picks.append((pos, pick, pts))
 
             clean_lap = stage_lap.strip()
             if not clean_lap or not clean_lap.isdigit() or int(clean_lap) <= 0:
                 stage_validation_errors.append(f"Stage {s_idx}: Enter a valid Stage Lap number.")
 
-            picks = [(1, p1_pick, 3), (2, p2_pick, 2), (3, p3_pick, 1)]
             chosen_names_in_stage = []
             stage_line_parts = []
 
             for rank, pick_label, bonus_pts in picks:
                 if pick_label == "-- Select Driver --":
-                    stage_validation_errors.append(f"Stage {s_idx}: Select the {rank}{'st' if rank==1 else 'nd' if rank==2 else 'rd'} place finisher.")
+                    stage_validation_errors.append(f"Stage {s_idx}: Select the {ordinal_map[rank]} place finisher.")
                 else:
                     d_name = choice_to_name[pick_label]
                     d_car = choice_to_car[pick_label]
@@ -548,7 +581,7 @@ if raw_input_text.strip():
                     stage_bonus_by_driver[d_name] = stage_bonus_by_driver.get(d_name, 0) + bonus_pts
                     stage_line_parts.append(f"{rank}. #{d_car} {d_name} (+{bonus_pts})")
 
-            if clean_lap.isdigit() and len(stage_line_parts) == 3:
+            if clean_lap.isdigit() and len(stage_line_parts) == len(active_stage_map):
                 stage_summary_lines.append(f"> 🏁 **Stage {s_idx} (Lap {clean_lap}):** " + " | ".join(stage_line_parts))
 
         if stage_validation_errors:
