@@ -971,6 +971,26 @@ if raw_input_text.strip():
         race_num = len(base_winners) + 1
         race_label = st.text_input("Race Label for Winners List:", value=f"Race {race_num} — {track_display}")
 
+        with st.expander("⚖️ Optional: One-Time Base Points Override (keeps stage points)", expanded=False):
+            col_ov1, col_ov2 = st.columns([2, 1])
+            with col_ov1:
+                override_driver = st.selectbox(
+                    "Driver to override base race points:",
+                    options=["None"] + [d["name"] for d in drivers],
+                    index=0
+                )
+            with col_ov2:
+                override_base_pts = st.number_input(
+                    "Replacement base pts:",
+                    min_value=0,
+                    max_value=100,
+                    value=nascar_points(3),
+                    step=1
+                )
+
+        if override_driver != "None":
+            st.info(f"⚖️ Override active: **{override_driver}** base race points set to **{int(override_base_pts)}** (stage points still added).")
+
         updated_drivers = {k: dict(v) for k, v in base_drivers.items()}
         winner_entry = None
 
@@ -985,7 +1005,10 @@ if raw_input_text.strip():
                     "last_fin": 99
                 }
 
-            base_pts = 0 if (d["laps"] == 0 and not score_zero_laps) else nascar_points(d["pos"])
+            if override_driver != "None" and name == override_driver:
+                base_pts = int(override_base_pts)
+            else:
+                base_pts = 0 if (d["laps"] == 0 and not score_zero_laps) else nascar_points(d["pos"])
             bonus_pts = stage_bonus_by_driver.get(name, 0) if has_stages else 0
 
             updated_drivers[name]["car_num"] = d["car_num"]
