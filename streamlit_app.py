@@ -1112,6 +1112,7 @@ if raw_input_text.strip():
                         st.balloons()
 
 # --- STANDALONE: REMOVE DRIVER ONLY (NO RACE CSV / NO POINTS ADDED) ---
+config = SERIES_CONFIG[selected_series]
 _std_webhook = config.get("standings_webhook", "")
 if _std_webhook:
     st.divider()
