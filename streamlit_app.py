@@ -991,6 +991,17 @@ if raw_input_text.strip():
         if override_driver != "None":
             st.info(f"⚖️ Override active: **{override_driver}** base race points set to **{int(override_base_pts)}** (stage points still added).")
 
+        with st.expander("🗑️ Optional: Remove Driver from Standings", expanded=False):
+            removable_drivers = sorted(set(base_drivers.keys()) | {d["name"] for d in drivers})
+            remove_driver = st.selectbox(
+                "Driver to remove from standings (all others unchanged):",
+                options=["None"] + removable_drivers,
+                index=0
+            )
+
+        if remove_driver != "None":
+            st.warning(f"🗑️ Removal active: **{remove_driver}** will be removed from the posted standings (all other drivers unchanged).")
+
         updated_drivers = {k: dict(v) for k, v in base_drivers.items()}
         winner_entry = None
 
@@ -1020,6 +1031,9 @@ if raw_input_text.strip():
                 updated_drivers[name]["wins"] += 1
                 tag = format_car_tag(d["car_num"])
                 winner_entry = f"🏆 **{race_label}**\n{tag} {name}"
+
+        if remove_driver != "None":
+            updated_drivers.pop(remove_driver, None)
 
         sorted_drivers = sorted(
             updated_drivers.items(),
