@@ -1110,3 +1110,70 @@ if raw_input_text.strip():
                     ok2 = dispatch_standings()
                     if ok1 and ok2:
                         st.balloons()
+
+# --- STANDALONE: REMOVE DRIVER ONLY (NO RACE CSV / NO POINTS ADDED) ---
+_std_webhook = config.get("standings_webhook", "")
+if _std_webhook:
+    st.divider()
+    with st.expander("🗑️ Remove Driver Only (No Race Points Added)", expanded=False):
+        st.caption("Edits the pinned Discord standings post in-place to remove one driver. No race CSV required and no points, wins, or starts are added to anyone else.")
+        rm_msg_id = st.text_input(
+            "Pinned Standings Message ID (Remove Only):",
+            value=config.get("standings_msg_id", ""),
+            key="rm_only_msg_id",
+        )
+        rm_prior = fetch_discord_standings_message(_std_webhook, rm_msg_id) if rm_msg_id.strip() else ""
+        if rm_msg_id.strip() and rm_prior is None:
+            st.warning("⚠️ Could not fetch that Message ID from Discord.")
+        elif rm_prior:
+            rm_drivers, rm_winners = parse_existing_standings_text(rm_prior)
+            if not rm_drivers:
+                st.warning("No drivers found in the pinned standings message.")
+            else:
+                rm_target = st.selectbox(
+                    "Driver to remove:",
+                    options=["None"] + sorted(rm_drivers.keys()),
+                    index=0,
+                    key="rm_only_driver",
+                )
+                if rm_target != "None":
+                    kept_drivers = {k: dict(v) for k, v in rm_drivers.items() if k != rm_target}
+                    kept_sorted = sorted(
+                        kept_drivers.items(),
+                        key=lambda x: (-x[1]["pts"], -x[1]["wins"], x[1].get("last_fin", 99), x[1]["starts"])
+                    )
+                    rm_lines = ["**POS | DRIVER | WINS | STARTS | PTS**  "]
+                    for idx, (d_name, d_info) in enumerate(kept_sorted, 1):
+                        tag = format_car_tag(d_info["car_num"])
+                        rm_lines.append(
+                            f"{idx} | {tag} **{d_name}** | {d_info['wins']} | {d_info['starts']} | **{d_info['pts']}**  "
+                        )
+                    rm_lines.append("\n━━━━━━━━━━━━━━━━━━━━\n")
+                    rm_lines.append("🏁 **Season 2 Race Winners**  \n")
+                    for wb in rm_winners:
+                        rm_lines.append(f"{wb}  \n")
+                    as_of_match = re.search(r"🕒\s*\*\*Current as of:\*\*[^\n]*", rm_prior)
+                    if as_of_match:
+                        rm_lines.append(f"\n{as_of_match.group(0)}")
+                    rm_final_desc = "\n".join(rm_lines).strip()
+
+                    st.warning(f"Removing **{rm_target}** only. All other drivers keep their exact wins, starts, and points.")
+                    st.markdown(rm_final_desc)
+
+                    if st.button("🗑️ Remove Driver & Update Standings Post", type="primary", key="rm_only_btn"):
+                        embed_payload = {
+                            "embeds": [
+                                {
+                                    "author": {"name": f"Draft House Racing League • {selected_series}"},
+                                    "title": config["standings_title"],
+                                    "description": rm_final_desc[:4096],
+                                    "color": config["color"],
+                                }
+                            ]
+                        }
+                        with st.spinner(f"Removing {rm_target} from standings..."):
+                            s_code, _, err = send_json_webhook(_std_webhook, embed_payload, rm_msg_id.strip())
+                        if s_code in (200, 204):
+                            st.success(f"✅ Removed **{rm_target}** from **{selected_series}** standings!")
+                        else:
+                            st.error(f"❌ Standings Update Error {s_code}: {err[:150]}")
